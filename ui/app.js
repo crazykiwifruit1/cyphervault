@@ -3,7 +3,7 @@ const api = window.vault;
 const root = document.getElementById("root");
 const session = document.getElementById("session");
 const notice = document.getElementById("notice");
-let user = null, page = "", profiles = [], draft = null, noticeTimer, checkTimer, revision = 0;
+let user = null, page = "", noticeTimer, checkTimer, revision = 0;
 function el(tag, text, cls) {
   const n = document.createElement(tag);
   if (text !== undefined && text !== null) n.textContent = text;
@@ -40,11 +40,6 @@ function field(label, type = "text", value = "", autocomplete = "off") {
   wrap.append(l);
   return { wrap, input };
 }
-function intro(kicker, title, description) {
-  const h = el("section", null, "hero");
-  add(h, el("p", kicker, "eyebrow"), el("h1", title), el("p", description, "sub"));
-  return h;
-}
 function card(title, description) {
   const c = el("section", null, "card");
   c.append(el("h2", title));
@@ -63,7 +58,7 @@ function confirmAction(title, message) {
 }
 function auth() {
   document.querySelector("dialog[open]")?.close("cancel");
-  user = null; profiles = []; draft = null; revision++;
+  user = null; revision++;
   clearTimeout(checkTimer);
   page = "auth"; session.textContent = "Vault locked";
   root.replaceChildren();
@@ -100,10 +95,9 @@ function auth() {
   add(c, el("p", "CypherVault access", "eyebrow"), heading, desc, form);
   root.append(c);
 }
-const pages = [["home","Dashboard"],["profiles","Profiles"],["tools","Password tools"],["settings","Settings"],["help","Help"]];
+const pages = [["home","Dashboard"],["profiles","Profiles"],["settings","Settings"]];
 function navigate(next) {
   if (!user) return auth();
-  if (next !== "home") draft = null;
   page = next; revision++; clearTimeout(checkTimer);
   session.textContent = "Signed in as " + user;
   root.replaceChildren();
@@ -117,9 +111,7 @@ function navigate(next) {
   const content = el("div"); root.append(content);
   if (page === "home") home(content);
   if (page === "profiles") list(content);
-  if (page === "tools") tools(content);
   if (page === "settings") settings(content);
-  if (page === "help") help(content);
 }
 function meterBox(parent) {
   const result = el("div", null, "result");
@@ -154,111 +146,86 @@ function watchStrength(input, box) {
   update();
 }
 function home(content) {
-  content.append(intro("Vault workspace", "Password dashboard", "Save a profile or generate a password for your next account."));
+  content.append(el("h1", "Password dashboard"));
   const grid = el("div", null, "grid");
-  const c = card(draft ? "Edit profile" : "Store a profile", "Keep your account details together in your vault.");
+  const c = card("Password strength checker");
   const form = el("form");
-  const p = field("Profile name", "text", draft?.profile || "");
-  const u = field("Username", "text", draft?.username || "");
-  const pw = field("Password", "password", draft?.password || "", "new-password");
-  if (draft) p.input.readOnly = true;
+  const p = field("Profile name", "text", "");
+  const u = field("Username", "text", "");
+  const pw = field("Password", "password", "", "new-password");
   add(form, p.wrap, u.wrap, pw.wrap);
   const box = meterBox(form); watchStrength(pw.input, box);
   const actions = el("div", null, "actions");
-  const save = el("button", draft ? "Save changes" : "Store profile"); save.type = "submit";
+  const save = el("button", "Store profile"); save.type = "submit";
   actions.append(save);
-  if (draft) actions.append(button("Cancel edit", () => { draft = null; navigate("profiles"); }, "secondary"));
   form.append(actions);
   form.addEventListener("submit", e => {
     e.preventDefault();
     run(async () => {
       const record = { profile: p.input.value.trim(), username: u.input.value.trim(), password: pw.input.value };
       if (!record.profile || !record.username || !record.password) throw new Error("Complete all fields.");
-      if (!draft) {
-        const existing = await api.profiles();
-        if (existing.some(x => x.profile === record.profile) && !await confirmAction("Replace profile?", "A profile with this name already exists. Replace its credentials?")) return;
-      }
+      const existing = await api.profiles();
+      if (existing.some(x => x.profile === record.profile) && !await confirmAction("Replace profile?", "A profile with this name already exists. Replace its credentials?")) return;
       await api.store(record);
-      draft = null; pw.input.value = ""; notify("Profile saved."); navigate("profiles");
+      pw.input.value = ""; notify("Profile saved."); navigate("profiles");
     }, save);
   });
   c.append(form);
-  const gen = generator(value => { pw.input.value = value; pw.input.dispatchEvent(new Event("input")); notify("Password added to the form."); });
+  const gen = generator(value => { pw.input.value = value; pw.input.dispatchEvent(new Event("input")); });
   add(grid, c, gen); content.append(grid);
 }
 function generator(use) {
-  const c = card("Generate a password", "Choose the length and character options.");
-  const l = el("label", "Length · 16");
-  const range = el("input"); range.type = "range"; range.min = "4"; range.max = "64"; range.value = "16";
-  l.append(range);
-  range.addEventListener("input", () => { l.firstChild.textContent = "Length · " + range.value; });
-  c.append(l);
-  const options = {};
-  for (const [key, title, checked] of [["numbers","Include numbers",true],["symbols","Include symbols",true],["capitals","Include capitals",true],["memorable","Use memorable syllables",false]]) {
-    const row = el("label", null, "checkrow"), i = el("input"); i.type = "checkbox"; i.checked = checked;
-    options[key] = i; add(row, i, el("span", title)); c.append(row);
+  const c = card("Generate memorable password");
+  function slider(title, min, max, value) {
+    const label = el("label", title + " · " + value);
+    const range = el("input");
+    Object.assign(range, { type: "range", min, max, value });
+    range.addEventListener("input", () => { label.firstChild.textContent = title + " · " + range.value; });
+    label.append(range);
+    c.append(label);
+    return range;
   }
-  const output = el("div", "Generate a password to see it here.", "result secret");
-  const actions = el("div", null, "actions");
-  let generated = "";
-  const copy = button("Copy", async () => { await api.copy(generated); notify("Password copied."); }, "secondary");
-  const apply = button("Use in form", () => use(generated), "secondary");
-  copy.hidden = true; apply.hidden = true;
+  const strength = slider("Strength level", 1, 10, 5);
+  const length = slider("Length", 4, 64, 16);
+  const output = el("div", "", "result secret");
+  output.hidden = true;
   const generate = button("Generate", async () => {
-    const opts = { length: Number(range.value) };
-    for (const key of Object.keys(options)) opts[key] = options[key].checked;
-    generated = await api.generate(opts);
-    output.textContent = generated; copy.hidden = false; apply.hidden = false;
+    const password = await api.generate({length: Number(length.value), strength: Number(strength.value)});
+    output.textContent = password;
+    output.hidden = false;
+    use(password);
   });
-  add(actions, generate, copy, apply); add(c, output, actions);
+  add(c, generate, output);
   return c;
 }
-function tools(content) {
-  content.append(intro("Security tools", "Password tools", "Generate a new password or check an existing one."));
-  const grid = el("div", null, "grid");
-  const c = card("Strength checker", "Your input is checked as you type.");
-  const p = field("Password to check", "password", "", "off"); c.append(p.wrap);
-  watchStrength(p.input, meterBox(c));
-  add(grid, c, generator(value => { p.input.value = value; p.input.dispatchEvent(new Event("input")); notify("Password added to the checker."); }));
-  content.append(grid);
-}
 async function list(content) {
-  content.append(intro("Saved credentials", "Profiles", "View and manage the accounts in your vault."));
+  content.append(el("h1", "Profiles"));
   const c = card("Your profiles");
-  const search = field("Search profiles");
-  search.input.required = false; search.input.type = "search";
-  const area = el("div", "Loading profiles…"); add(c, search.wrap, area); content.append(c);
+  const area = el("div", "Loading profiles…");
+  c.append(area); content.append(c);
   try {
     const records = await api.profiles();
     if (!content.isConnected) return;
-    profiles = records;
-    const draw = () => {
-      area.replaceChildren();
-      const q = search.input.value.toLowerCase();
-      const filtered = records.filter(r => (r.profile + " " + r.username).toLowerCase().includes(q));
-      if (!filtered.length) area.append(el("p", q ? "No matching profiles." : "No profiles saved yet.", "muted"));
-      for (const r of filtered) {
-        const item = el("article", null, "profile");
-        add(item, el("h3", r.profile), el("p", r.username, "muted"));
-        const secret = el("div", "••••••••", "secret");
-        let visible = false;
-        const actions = el("div", null, "actions");
-        const show = button("Show", () => { visible = !visible; secret.textContent = visible ? r.password : "••••••••"; show.textContent = visible ? "Hide" : "Show"; }, "secondary");
-        add(actions, show,
-          button("Copy", async () => { await api.copy(r.password); notify("Password copied."); }, "secondary"),
-          button("Edit", () => { draft = r; navigate("home"); }, "secondary"),
-          button("Delete", async () => {
-            if (!await confirmAction("Delete profile?", "Delete " + r.profile + " from your vault? This cannot be undone.")) return;
-            await api.remove(r.profile); notify("Profile deleted."); navigate("profiles");
-          }, "danger"));
-        add(item, secret, actions); area.append(item);
-      }
-    };
-    search.input.addEventListener("input", draw); draw();
+    area.replaceChildren();
+    if (!records.length) area.append(el("p", "No profiles saved yet.", "muted"));
+    for (const r of records) {
+      const item = el("article", null, "profile");
+      add(item, el("h3", r.profile), el("p", r.username, "muted"));
+      const secret = el("div", "••••••••", "secret");
+      let visible = false;
+      const actions = el("div", null, "actions");
+      const show = button("Show", () => { visible = !visible; secret.textContent = visible ? r.password : "••••••••"; show.textContent = visible ? "Hide" : "Show"; }, "secondary");
+      add(actions, show,
+        button("Delete", async () => {
+          if (!await confirmAction("Delete profile?", "Delete " + r.profile + " from your vault? This cannot be undone.")) return;
+          await api.remove(r.profile); notify("Profile deleted."); navigate("profiles");
+        }, "danger"));
+      add(item, secret, actions); area.append(item);
+    }
   } catch (e) { area.textContent = e.message || "Could not load profiles."; }
 }
 function settings(content) {
-  content.append(intro("Preferences", "Settings", "Manage your shortcut and account session."));
+  content.append(el("h1", "Settings"));
   const c = card("Quick access shortcut", "Set the keyboard accelerator used to open quick access.");
   const f = field("Keyboard shortcut");
   const form = el("form");
@@ -285,17 +252,6 @@ function settings(content) {
     }, del);
   });
   add(account, actions, deletion); add(content, c, account);
-}
-function help(content) {
-  content.append(intro("CypherVault guide", "Help", "A quick guide to using your vault."));
-  const c = card("Getting started");
-  for (const [title, description] of [
-    ["Store credentials","Use the dashboard to save a profile name, username and password. Existing names can be updated after confirmation."],
-    ["Manage profiles","Open Profiles to search, reveal, copy, edit or delete saved credentials."],
-    ["Generate and check","Password tools lets you choose a length and character options. The strength checker provides an estimate and suggestions."],
-    ["Quick access","Focus the password field in a trusted application, then press Control+Shift+P (or your configured shortcut). Complete Windows Hello and select a profile to insert its password. Never use quick access in untrusted fields. Change the shortcut in Settings and sign out when finished."]
-  ]) add(c, el("h3", title), el("p", description, "muted"));
-  content.append(c);
 }
 api.onLock(() => { auth(); notify("Vault locked. Sign in again."); });
 run(async () => {

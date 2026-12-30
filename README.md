@@ -15,9 +15,9 @@ npm.cmd ci
 npm.cmd start
 ```
 
-Create an account with a unique master passphrase. Losing it means losing access, even with a backup. The dashboard saves one credential per profile name. Use Profiles to search, reveal, copy, edit or remove entries. Copies clear after 30 seconds if unchanged. System clipboard history and external clipboard managers may retain copies.
+Create an account with a unique master passphrase. Losing it means losing access, even with a backup. The dashboard saves one credential per profile name. Use Profiles to reveal or delete entries.
 
-Password tools run locally. Both random and syllable modes use cryptographic randomness and a 4–64 character length slider. The memorable mode uses consonant-vowel-consonant groups and optional trailing digits and punctuation. Prefer long random outputs. The zxcvbn colour meter estimates offline guessing time at 10 billion guesses per second. It is an estimate, not a guarantee. The abandoned character-substitution feature is intentionally omitted.
+The dashboard generates memorable passwords locally and fills the password field automatically. Choose a length of 4–64 characters and a strength level of 1–10. The generator uses syllables with digits from level 3, capitals from level 4 and symbols from level 5. The zxcvbn colour meter estimates offline guessing time at 10 billion guesses per second. It is an estimate, not a guarantee. The abandoned character-substitution feature is intentionally omitted.
 
 ## Quick Access
 
@@ -67,4 +67,4 @@ npm.cmd test
 npm.cmd start -- --smoke-test
 ```
 
-The last command opens hidden Electron windows with temporary user data, synthetic credentials and a real local server. It exercises registration, generation, strength feedback, storage, the picker, reveal, editing, reauthentication, retrieval and deletion. It ignores remote and database overrides.
+The last command opens hidden Electron windows with temporary user data, synthetic credentials and a real local server. It exercises registration, generation, strength feedback, storage, the picker, reveal, reauthentication, retrieval and deletion. It ignores remote and database overrides.

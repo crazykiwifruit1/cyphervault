@@ -47,9 +47,8 @@ module.exports = async function rendererSmoke(window, testPicker) {
   await click("Generate");
   await wait(() => {
     const out = document.querySelector(".secret");
-    return out && out.textContent !== "Generate a password to see it here.";
+    return out && !out.hidden && out.textContent.length === 16 && document.querySelector("input[type=password]").value === out.textContent;
   });
-  await click("Use in form");
   await wait(() => {
     const l = document.querySelector(".result");
     return l && /Very weak|Weak|Fair|Strong|Very strong/.test(l.textContent);
@@ -66,13 +65,6 @@ module.exports = async function rendererSmoke(window, testPicker) {
     return secret && secret.textContent !== "••••••••";
   });
   await click("Hide");
-  await click("Edit");
-  await heading("Password dashboard");
-  await fill("Username", "updated@example.invalid");
-  await click("Save changes");
-  await heading("Profiles");
-  await wait(() => document.body.innerText.includes("updated@example.invalid"));
-
   await click("Settings");
   await heading("Settings");
   await click("Sign out");
@@ -83,7 +75,7 @@ module.exports = async function rendererSmoke(window, testPicker) {
   await heading("Password dashboard");
   await click("Profiles");
   await heading("Profiles");
-  await wait(() => document.body.innerText.includes("updated@example.invalid"));
+  await wait(() => document.body.innerText.includes("synthetic@example.invalid"));
   await click("Delete");
   await wait(() => document.querySelector("dialog").open);
   await click("Confirm");

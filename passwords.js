@@ -1,35 +1,31 @@
 const { randomInt } = require('node:crypto');
 const zxcvbn = require('zxcvbn');
 const pick = alphabet => alphabet[randomInt(alphabet.length)];
-const lower = 'abcdefghijklmnopqrstuvwxyz';
-const upper = lower.toUpperCase();
 const digits = '0123456789';
 const special = '!@#$%^&*()-_=+?';
 
-function generate({length, numbers, symbols, capitals, memorable}) {
+function generate({length, strength = 5}) {
   if (!Number.isInteger(length) || length < 4 || length > 64)
     throw Error('Choose a length from 4 to 64.');
-  const extras = [numbers && digits, symbols && special].filter(Boolean);
-  if (memorable) {
-    const parts = ['bcdfghjklmnprstvwz', 'aeiou', 'bcdfghjklmnprstvwz'];
-    const letters = Array.from({length: length - extras.length}, (_, i) => pick(parts[i % 3]));
-    if (capitals) {
-      const i = randomInt(letters.length);
-      letters[i] = letters[i].toUpperCase();
+  if (!Number.isInteger(strength) || strength < 1 || strength > 10)
+    throw Error('Choose a strength from 1 to 10.');
+  // Original thresholds, using syllables as described in the final report.
+  const extras = [];
+  if (strength >= 3) extras.push(pick(digits));
+  if (strength >= 5) extras.push(pick(special));
+  const parts = ['bcdfghjklmnprstvwz', 'aeiou', 'bcdfghjklmnprstvwz'];
+  const letters = Array.from({length: length - extras.length}, (_, i) => pick(parts[i % 3]));
+  if (strength >= 4) {
+    const capital = randomInt(letters.length);
+    for (let i = 0; i < letters.length; i++) {
+      if (i === capital || randomInt(10) < strength - 4) letters[i] = letters[i].toUpperCase();
     }
-    for (const group of extras) letters.push(pick(group));
-    return letters.join('');
   }
-  const groups = [lower, ...extras];
-  if (capitals) groups.push(upper);
-  const alphabet = groups.join('');
-  const chars = groups.map(pick);
-  while (chars.length < length) chars.push(pick(alphabet));
-  for (let i = chars.length - 1; i; i--) {
-    const j = randomInt(i + 1);
-    [chars[i], chars[j]] = [chars[j], chars[i]];
+  for (const extra of extras) {
+    const boundary = 3 * (1 + randomInt(Math.ceil(letters.length / 3)));
+    letters.splice(boundary, 0, extra);
   }
-  return chars.join('');
+  return letters.join('');
 }
 
 function check(password) {

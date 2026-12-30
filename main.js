@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, globalShortcut, clipboard, dialog, powerMonitor} = require('electron');
+const {app, BrowserWindow, ipcMain, globalShortcut, dialog, powerMonitor} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -9,7 +9,7 @@ const native = require('./quick');
 const testing = process.argv.includes('--smoke-test');
 if (testing) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(),'cv-test-')));
 const file = name => path.join(app.getPath('userData'),name);
-let win, client, shortcut = '', popup, busy = false, generation = 0, clearCopy;
+let win, client, shortcut = '', popup, busy = false, generation = 0;
 
 function createWindow(preload, options) {
   const window = new BrowserWindow({...options,autoHideMenuBar:true,
@@ -24,19 +24,7 @@ function createWindow(preload, options) {
 function lock() {
   generation++;
   popup?.close();
-  clearCopy?.();
   if (win && !win.isDestroyed()) win.webContents.send('lock');
-}
-
-function copy(text) {
-  clearCopy?.();
-  clipboard.writeText(text);
-  const timer = setTimeout(()=>clearCopy?.(),30000);
-  clearCopy = () => {
-    clearTimeout(timer);
-    if (clipboard.readText() === text) clipboard.clear();
-    clearCopy = null;
-  };
 }
 
 async function quickAccess() {
@@ -97,7 +85,7 @@ async function start() {
     app.quit();
   });
   const {stop,...api} = client;
-  const methods = {...api,...passwords,copy,shortcut:()=>shortcut,setShortcut};
+  const methods = {...api,...passwords,shortcut:()=>shortcut,setShortcut};
   win = createWindow('preload.js',{width:1100,height:820,minWidth:380,minHeight:500,show:!testing});
   ipcMain.handle('vault',async (event,name,...args)=>{
     if (event.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(methods,name))
@@ -140,7 +128,7 @@ async function start() {
   }
 }
 
-app.on('will-quit',()=>{globalShortcut.unregisterAll();clearCopy?.();client?.stop();});
+app.on('will-quit',()=>{globalShortcut.unregisterAll();client?.stop();});
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance',()=>win?.show());
