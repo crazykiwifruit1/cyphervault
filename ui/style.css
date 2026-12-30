@@ -1,0 +1,54 @@
+* { box-sizing: border-box }
+:root { font-family: Arial, sans-serif; color: #252044; background: #1dc4f3; font-size: 16px; color-scheme: light }
+body { margin: 0; min-height: 100vh; background: linear-gradient(150deg,#1dc4f3 0%,#61d5f1 55%,#b9edfa 100%) }
+.topbar { display: flex; align-items: center; justify-content: space-between; padding: 20px clamp(20px,5vw,72px); border-bottom: 1px solid #ffffff66; gap: 16px }
+.brand { display: flex; align-items: center; gap: 11px; font-size: 23px; font-weight: 700; color: #302574; letter-spacing: -.7px }
+.mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #372b86; color: white; font-size: 20px }
+.session { font-size: 14px; font-weight: 700; color: #302574; overflow-wrap: anywhere }
+main { max-width: 1120px; margin: 0 auto; padding: 32px clamp(18px,4vw,54px) 56px }
+h1,h2,h3,p { margin-top: 0 }
+h1 { color: #302574; font-size: clamp(30px,4vw,46px); letter-spacing: -1.7px; margin-bottom: 10px }
+h2 { color: #372b86; font-size: 24px; letter-spacing: -.6px; margin-bottom: 12px }
+h3 { color: #372b86; font-size: 19px; margin-bottom: 8px }
+p { line-height: 1.5 }
+.sub { color: #494366; margin-bottom: 22px }
+.card { background: #fffffff0; border: 1px solid #ffffffaa; border-radius: 18px; padding: clamp(20px,3vw,32px); box-shadow: 0 8px 24px #30257419; margin-bottom: 20px }
+.auth { max-width: 440px; margin: clamp(20px,8vh,90px) auto }
+label { display: block; font-weight: 700; font-size: 14px; color: #302574; margin-bottom: 7px }
+input:not([type=checkbox]):not([type=range]), select { width: 100%; border: 1px solid #b6b2ce; border-radius: 9px; padding: 12px 13px; font: inherit; color: #252044; background: white; min-width: 0 }
+input:focus-visible,button:focus-visible,select:focus-visible { outline: 3px solid #705be4; outline-offset: 2px }
+.field { margin-bottom: 17px }
+button { border: 1px solid transparent; border-radius: 9px; background: #372b86; color: white; padding: 11px 17px; font: inherit; font-weight: 700; cursor: pointer; line-height: 1.2 }
+button:hover { background: #291e6d }
+button:disabled { opacity: .55; cursor: wait }
+.secondary { background: #fff; color: #372b86; border-color: #c2bddd }
+.secondary:hover { background: #f0edff }
+.danger { background: #a62b47; color: white }
+.danger:hover { background: #83203a }
+.actions,.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 9px }
+.nav { margin-bottom: 24px }
+.nav button { background: #ffffffa8; color: #302574; border-color: #ffffffaa; font-size: 14px }
+.nav button[aria-current=page] { background: #372b86; color: white }
+.hero { margin-bottom: 20px }
+.eyebrow { color: #372b86; font-weight: 700; font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 7px }
+.grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap: 20px; align-items: start }
+.checkrow { display: flex; align-items: center; gap: 9px; margin: 10px 0; font-weight: 400; color: #252044 }
+input[type=checkbox],input[type=range] { accent-color: #372b86 }
+input[type=range] { width: 100% }
+.result { border-radius: 10px; background: #eeeafd; padding: 14px; margin: 12px 0; overflow-wrap: anywhere }
+.meter { display: grid; grid-template-columns: repeat(4,1fr); gap: 5px; margin: 9px 0 }
+.meter span { height: 6px; background: #d8d4e8; border-radius: 5px }
+.meter .low { background: #bd3850 }
+.meter .mid { background: #b47100 }
+.meter .high { background: #21805c }
+.muted { color: #595470; font-size: 14px }
+.profile { border: 1px solid #d7d2ed; border-radius: 12px; padding: 16px; margin: 12px 0; background: white }
+.profile .actions { margin-top: 12px }
+.profile button { font-size: 13px; padding: 8px 12px }
+.secret { font-family: Consolas,monospace; overflow-wrap: anywhere; margin: 8px 0 }
+#notice:not(:empty) { position: fixed; bottom: 18px; right: 18px; max-width: min(400px,calc(100vw - 36px)); background: #302574; color: white; border-radius: 10px; padding: 13px 18px; box-shadow: 0 5px 20px #25204433; z-index: 5 }
+#notice.error:not(:empty) { background: #8e233d }
+dialog { border: 0; border-radius: 16px; padding: 25px; color: #252044; max-width: min(440px,90vw); box-shadow: 0 12px 40px #25204444 }
+dialog::backdrop { background: #21184466 }
+[hidden] { display: none !important }
+@media(max-width: 740px) { .grid { grid-template-columns: 1fr; gap: 0 } main { padding-top: 20px } .topbar { padding: 14px 18px } }

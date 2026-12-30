@@ -1,221 +1,303 @@
-from flask import Flask, render_template, request, url_for, redirect, flash, jsonify
-from flask_sqlalchemy import SQLAlchemy
-from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
-from werkzeug.security import generate_password_hash, check_password_hash
+"""Local CypherVault API. Sessions and unlocked keys live only in this process."""
+import hashlib
+from contextlib import contextmanager
+import hmac
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import threading
+import time
 
-# Import your strength module functions
-from strength import entropy, checksubstring, generate_memorable_password
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
 
-# Initialize Flask app
-app = Flask(__name__)
-app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///db.sqlite"
-app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["SECRET_KEY"] = "supersecretkey" # Make this a strong, truly secret key in production
-
-# Initialize database and login manager
-db = SQLAlchemy(app)
-login_manager = LoginManager()
-login_manager.init_app(app)
-login_manager.login_view = "login_page" # Changed to avoid conflict with /login API endpoint
-
-# --- Models ---
-class Users(UserMixin, db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    username = db.Column(db.String(250), unique=True, nullable=False)
-    password = db.Column(db.String(250), nullable=False)
-
-class PasswordProfile(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    profile_name = db.Column(db.String(250), nullable=False)
-    profile_username = db.Column(db.String(250), nullable=False)
-    profile_password = db.Column(db.String(250), nullable=False) # WARNING: Encrypt this in a real app!
-    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    user = db.relationship('Users', backref=db.backref('password_profiles', lazy=True))
-
-# --- Database Initialization (ensure all models are defined before create_all) ---
-with app.app_context():
-    db.create_all()
-
-# --- Flask-Login User Loader ---
-@login_manager.user_loader
-def load_user(user_id):
-    return Users.query.get(int(user_id))
-
-# --- Helper Function for JSON Errors ---
-def err(msg, code=400):
-    return jsonify(success=False, message=msg), code
-
-# --- API Endpoints (for Electron's fetch calls) ---
-
-@app.route('/api/register', methods=["POST"])
-def api_register():
-    # Expect JSON data from Electron's fetch
-    data = request.get_json()
-    username = data.get("username")
-    password = data.get("password")
-
-    if not username or not password:
-        return err("Username and password are required.", 400)
-
-    if Users.query.filter_by(username=username).first():
-        return err("Username already taken!", 409) # 409 Conflict
-
-    hashed_password = generate_password_hash(password, method="pbkdf2:sha256")
-    new_user = Users(username=username, password=hashed_password)
-    db.session.add(new_user)
-    db.session.commit()
-
-    return jsonify(success=True, message="Registration successful."), 201 # 201 Created
-
-@app.route("/api/login", methods=["POST"])
-def api_login():
-    # Expect JSON data from Electron's fetch
-    data = request.get_json()
-    username = data.get("username")
-    password = data.get("password")
-
-    if not username or not password:
-        return err("Username and password are required.", 400)
-
-    user = Users.query.filter_by(username=username).first()
-
-    if user and check_password_hash(user.password, password):
-        login_user(user) # Log in the user with Flask-Login
-        return jsonify(success=True, message="Login successful."), 200
-        print("login successful")
-    else:
-        return err("Invalid username or password.", 401) # 401 Unauthorized
-
-@app.route("/api/logout")
-@login_required
-def api_logout():
-    logout_user()
-    return jsonify(success=True, message="Logged out successfully."), 200
+COOKIE = "cv_session"
+SESSION_SECONDS = 1800
+WINDOW = 60
+LIMIT = 5
 
 
-@app.route('/api/profile/store', methods=['POST'])
-@login_required
-def api_store_profile():
-    data = request.get_json()
-    profile_name = data.get('profile') # Corrected key name from 'profile_name' in HTML fetch to 'profile'
-    profile_username = data.get('username')
-    profile_password = data.get('password')
+def derive(password, salt):
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=1,
+                          dklen=32, maxmem=128 * 1024 * 1024)
 
-    if not profile_name or not profile_username or not profile_password:
-        return err("All fields are required!", 400)
 
-    # Check if a profile with the same name already exists for the current user
-    existing_profile = PasswordProfile.query.filter_by(
-        profile_name=profile_name,
-        user_id=current_user.id
-    ).first()
+def seal(key, plaintext, aad):
+    nonce = secrets.token_bytes(12)
+    return nonce + AESGCM(key).encrypt(nonce, plaintext, aad)
 
-    if existing_profile:
-        return err(f"Profile with name '{profile_name}' already exists for this user.", 409) # 409 Conflict
 
-    new_profile = PasswordProfile(
-        profile_name=profile_name,
-        profile_username=profile_username,
-        profile_password=profile_password, # WARNING: Encrypt this in a real app!
-        user_id=current_user.id
-    )
-    db.session.add(new_profile)
-    db.session.commit()
-    return jsonify(success=True, message="Account stored securely."), 201
+def unseal(key, ciphertext, aad):
+    return AESGCM(key).decrypt(ciphertext[:12], ciphertext[12:], aad)
 
-@app.route('/api/profile/<string:profile_name>', methods=['DELETE'])
-@login_required
-def api_delete_profile(profile_name):
-    profile_to_delete = PasswordProfile.query.filter_by(
-        profile_name=profile_name,
-        user_id=current_user.id
-    ).first()
 
-    if profile_to_delete:
-        db.session.delete(profile_to_delete)
-        db.session.commit()
-        return jsonify(success=True, message=f"Profile '{profile_name}' deleted successfully."), 200
-    else:
-        return err("Profile not found or unauthorized.", 404)
+def create_app(db_path=None):
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+    path = Path(db_path or os.environ.get("CV_DB_PATH") or
+                Path(__file__).resolve().parent / "instance" / "vault-v2.sqlite3").expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Create the database with restrictive permissions before SQLite opens it.
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
 
-@app.route('/api/profiles', methods=['GET'])
-@login_required
-def api_profiles():
-    user_profiles = PasswordProfile.query.filter_by(user_id=current_user.id).all()
-    profiles_data = []
-    for p in user_profiles:
-        profiles_data.append({
-            "id": p.id,
-            "profile_name": p.profile_name,
-            "profile_username": p.profile_username,
-            "profile_password": p.profile_password # WARNING: Encrypt this in real app!
-        })
-    return jsonify(profiles=profiles_data), 200
+    @contextmanager
+    def connect():
+        db = sqlite3.connect(path, timeout=10)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            with db:
+                yield db
+        finally:
+            db.close()
 
-# --- Password Checker & Generator API ---
-@app.route("/checker")
-def checker():
-    pwd = request.args.get("pwd", "")
-    if not pwd: return err("pwd parameter missing")
-    return jsonify(
-        success=True,
-        entropy=entropy(pwd),
-        matches=checksubstring(pwd, "SecLists/Passwords/Common-Credentials/hundredk.txt")
-    )
+    with connect() as db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+                salt BLOB NOT NULL, verifier BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS profiles (
+                account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                profile BLOB NOT NULL, data BLOB NOT NULL,
+                PRIMARY KEY (account_id, profile));
+        """)
+    sessions = {}
+    attempts = {}
+    lock = threading.Lock()
 
-@app.route("/generate/memorable-password")
-def gen_pass():
-    strength = int(request.args.get("strength", 5))
-    length = request.args.get("length", type=int)
-    if length is None:
-        return err("length parameter missing or invalid.")
-    return jsonify(success=True, password=generate_memorable_password(strength, length))
+    def fail(message, status=400):
+        return jsonify(error=message), status
 
-# --- HTML Page Routes (Electron navigates to these) ---
+    def fields(*names):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return None
+        for name in names:
+            value = data.get(name)
+            if not isinstance(value, str) or not value.strip() or len(value) > 4096:
+                return None
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                return None
+        return data
 
-@app.route("/")
-def home_page():
-    
-    return render_template("home.html")
+    def limited():
+        now = time.monotonic()
+        ip = (request.remote_addr or "unknown", request.path == "/api/account/delete")
+        with lock:
+            for key in list(attempts):
+                attempts[key] = [t for t in attempts[key] if now - t < WINDOW]
+                if not attempts[key]:
+                    del attempts[key]
+            recent = attempts.setdefault(ip, [])
+            if len(recent) >= LIMIT:
+                return True
+            recent.append(now)
+        return False
 
-@app.route("/login_page") 
-def login_page():
-    return render_template("login.html")
+    def session():
+        token = request.cookies.get(COOKIE, "")
+        now = time.monotonic()
+        with lock:
+            for t in list(sessions):
+                if sessions[t][2] <= now:
+                    del sessions[t]
+            return sessions.get(token)
 
-@app.route("/register_page") 
-def register_page():
-    return render_template("sign_up.html")
+    def revoke():
+        with lock:
+            sessions.pop(request.cookies.get(COOKIE, ""), None)
 
-@app.route("/dashboard")
-@login_required
-def dashboard_page():
-    return render_template("dashboard.html", username=current_user.username)
+    def clear_cookie(response):
+        response.delete_cookie(COOKIE, httponly=True, samesite="Strict", path="/")
+        return response
 
-@app.route("/view_profiles")
-@login_required
-def view_profiles_page():
-    return render_template("view_profiles.html")
+    def profile_index(key, profile):
+        index_key = hmac.digest(key, b"CypherVault profile index v2", "sha256")
+        return hmac.digest(index_key, profile.encode("utf-8"), "sha256")
 
-@app.route("/settings")
-@login_required
-def settings_page():
-    return render_template("settings.html")
+    def aad(account_id, index):
+        return b"CypherVault profile v2:" + str(account_id).encode("ascii") + b":" + index
 
-@app.route("/account")
-@login_required
-def account_page():
-    return render_template("account.html")
+    def expire(token):
+        with lock:
+            entry = sessions.get(token)
+            if entry and entry[2] <= time.monotonic():
+                sessions.pop(token, None)
 
-@app.route("/upload_profile_page") # New route for displaying the upload profile form
-@login_required
-def upload_profile_page():
-    return render_template('upload_profile.html')
+    @app.before_request
+    def same_origin():
+        # API is for the local desktop process. Reject browser cross-origin requests.
+        if request.path.startswith("/api/"):
+            origin = request.headers.get("Origin")
+            if origin and origin != request.host_url.rstrip("/"):
+                return fail("Origin not allowed", 403)
+            if request.method == "POST" and not request.is_json:
+                return fail("JSON required", 415)
 
-@app.route("/delete_account_page") # You might want a page to confirm deletion
-@login_required
-def delete_account_page():
-    return render_template('delete_account.html') # Assuming you have this template
+    @app.after_request
+    def headers(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
-# --- Main run block ---
+    @app.errorhandler(HTTPException)
+    def http_error(exc):
+        return fail(exc.description, exc.code)
+
+    @app.errorhandler(Exception)
+    def internal_error(exc):
+        app.logger.error("Request failed (%s)", type(exc).__name__)
+        return fail("Internal server error", 500)
+
+    @app.get("/api/health")
+    def health():
+        return jsonify(ok=True)
+
+    @app.post("/api/register")
+    def register():
+        if limited():
+            return fail("Too many requests", 429)
+        data = fields("username", "password")
+        if not data:
+            return fail("Please fill out all fields")
+        username, password = data["username"].strip(), data["password"]
+        if len(username) > 128 or len(password) < 8:
+            return fail("Username must be at most 128 characters and password at least 8")
+        salt = secrets.token_bytes(16)
+        key = derive(password, salt)
+        verifier = seal(key, b"CypherVault account v1", b"account-verifier-v1")
+        try:
+            with connect() as db:
+                db.execute("INSERT INTO accounts(username,salt,verifier) VALUES(?,?,?)",
+                           (username, salt, verifier))
+        except sqlite3.IntegrityError:
+            return fail("Username already taken", 409)
+        return jsonify(success=True), 201
+
+    @app.post("/api/login")
+    def login():
+        if limited():
+            return fail("Too many requests", 429)
+        data = fields("username", "password")
+        if not data:
+            return fail("Please fill out all fields")
+        with connect() as db:
+            account = db.execute("SELECT * FROM accounts WHERE username=?",
+                                 (data["username"].strip(),)).fetchone()
+        key = derive(data["password"], account["salt"] if account else b"\0" * 16)
+        valid = False
+        if account:
+            try:
+                valid = hmac.compare_digest(unseal(key, account["verifier"],
+                    b"account-verifier-v1"), b"CypherVault account v1")
+            except Exception:
+                pass
+        if not valid:
+            return fail("Invalid username or password", 401)
+        revoke()
+        token = secrets.token_urlsafe(32)
+        with lock:
+            sessions[token] = (account["id"], key, time.monotonic() + SESSION_SECONDS)
+        timer = threading.Timer(SESSION_SECONDS + 0.1, expire, args=(token,))
+        timer.daemon = True
+        timer.start()
+        response = jsonify(success=True)
+        response.set_cookie(COOKIE, token, httponly=True, samesite="Strict",
+                            max_age=max(1, int(SESSION_SECONDS)), path="/")
+        return response
+
+    @app.post("/api/logout")
+    def logout():
+        revoke()
+        return clear_cookie(jsonify(success=True))
+
+    @app.get("/api/profiles")
+    def profiles():
+        current = session()
+        if not current:
+            return fail("Login required", 401)
+        account_id, key, _ = current
+        with connect() as db:
+            rows = db.execute("SELECT profile,data FROM profiles WHERE account_id=?",
+                              (account_id,)).fetchall()
+        result = []
+        for row in rows:
+            payload = json.loads(unseal(key, row["data"], aad(account_id, row["profile"])))
+            result.append(payload)
+        return jsonify(profiles=sorted(result, key=lambda item: item["profile"]))
+
+    @app.post("/api/profile/store")
+    def store():
+        current = session()
+        if not current:
+            return fail("Login required", 401)
+        data = fields("profile", "username", "password")
+        if not data:
+            return fail("Please fill out all fields")
+        profile = data["profile"].strip()
+        if len(profile) > 256:
+            return fail("Profile name is too long")
+        account_id, key, _ = current
+        index = profile_index(key, profile)
+        payload = json.dumps({"profile": profile, "username": data["username"], "password": data["password"]},
+                             ensure_ascii=False).encode("utf-8")
+        encrypted = seal(key, payload, aad(account_id, index))
+        with connect() as db:
+            db.execute("""INSERT INTO profiles(account_id,profile,data) VALUES(?,?,?)
+                ON CONFLICT(account_id,profile) DO UPDATE SET data=excluded.data""",
+                       (account_id, index, encrypted))
+        return jsonify(success=True)
+
+    @app.post("/api/profile/delete")
+    def delete_profile():
+        current = session()
+        if not current:
+            return fail("Login required", 401)
+        data = fields("profile")
+        if not data:
+            return fail("Please fill out all fields")
+        with connect() as db:
+            cursor = db.execute("DELETE FROM profiles WHERE account_id=? AND profile=?",
+                                (current[0], profile_index(current[1], data["profile"].strip())))
+        if not cursor.rowcount:
+            return fail("Profile not found", 404)
+        return jsonify(success=True)
+
+    @app.post("/api/account/delete")
+    def delete_account():
+        current = session()
+        if not current:
+            return fail("Login required", 401)
+        if limited():
+            return fail("Too many requests", 429)
+        data = fields("password")
+        if not data:
+            return fail("Please fill out all fields")
+        with connect() as db:
+            row = db.execute("SELECT salt,verifier FROM accounts WHERE id=?", (current[0],)).fetchone()
+            if not row:
+                return fail("Login required", 401)
+            key = derive(data["password"], row["salt"])
+            if not hmac.compare_digest(key, current[1]):
+                return fail("Invalid password", 401)
+            db.execute("DELETE FROM accounts WHERE id=?", (current[0],))
+        with lock:
+            for token in list(sessions):
+                if sessions[token][0] == current[0]:
+                    del sessions[token]
+        return clear_cookie(jsonify(success=True))
+
+    return app
+
+
+app = create_app()
+
 if __name__ == "__main__":
-    app.run(port=5000, debug=True)
+    app.run(host="127.0.0.1", port=int(os.environ.get("CV_PORT", "5000")),
+                     debug=False, use_reloader=False)
