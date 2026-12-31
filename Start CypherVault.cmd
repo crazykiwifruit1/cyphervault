@@ -1,4 +1,3 @@
 @echo off
 cd /d "%~dp0"
-call npm.cmd start
-if errorlevel 1 pause
+start "" "node_modules\electron\dist\electron.exe" .

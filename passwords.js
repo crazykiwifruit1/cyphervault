@@ -4,8 +4,14 @@ const pick = alphabet => alphabet[randomInt(alphabet.length)];
 const digits = '0123456789';
 const special = '!@#$%^&*()-_=+?';
 
-function generate({length, strength = 5}) {
-  if (!Number.isInteger(length) || length < 4 || length > 64)
+function generate({length, strength = 5, syllables}) {
+  if (syllables !== undefined) {
+    if (!Number.isInteger(syllables) || syllables < 4 || syllables > 32)
+      throw Error('Choose 4 to 32 syllables.');
+    length = syllables * 3 + 2;
+    strength = 5;
+  }
+  if (!Number.isInteger(length) || length < 4 || length > (syllables === undefined ? 64 : 98))
     throw Error('Choose a length from 4 to 64.');
   if (!Number.isInteger(strength) || strength < 1 || strength > 10)
     throw Error('Choose a strength from 1 to 10.');
@@ -21,6 +27,7 @@ function generate({length, strength = 5}) {
       if (i === capital || randomInt(10) < strength - 4) letters[i] = letters[i].toUpperCase();
     }
   }
+  if (syllables !== undefined) return letters.join("") + extras.join("");
   for (const extra of extras) {
     const boundary = 3 * (1 + randomInt(Math.ceil(letters.length / 3)));
     letters.splice(boundary, 0, extra);

@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, globalShortcut, dialog, powerMonitor} = require('electron');
+const {app, BrowserWindow, ipcMain, globalShortcut, Tray, Menu, nativeImage, dialog, powerMonitor} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -9,7 +9,53 @@ const native = require('./quick');
 const testing = process.argv.includes('--smoke-test');
 if (testing) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(),'cv-test-')));
 const file = name => path.join(app.getPath('userData'),name);
-let win, client, shortcut = '', popup, busy = false, generation = 0;
+let win, client, shortcut = '', popup, busy = false;
+
+let tray, quitting = false;
+
+function showVault() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function lockVault() {
+  if (client.session()) client.logout().catch(() => {});
+}
+
+function setupTray() {
+  // Draw a small padlock in BGRA for the Windows notification area.
+  const pixels = Buffer.alloc(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const ring = Math.hypot(x - 7.5, y - 5);
+    if (y <= 6 && ring >= 2.5 && ring <= 5)
+      pixels.writeUInt32LE(0xff50bad4, 4 * (16 * y + x));
+    if (x >= 1 && x <= 14 && y >= 6 && y <= 14)
+      pixels.writeUInt32LE((x === 7 || x === 8) && y >= 9 && y <= 12
+        ? 0xff382d84 : 0xff50bad4, 4 * (16 * y + x));
+  }
+  tray = new Tray(nativeImage.createFromBitmap(pixels, {width:16, height:16}));
+  tray.setToolTip('CypherVault');
+  tray.on('click', showVault);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {label:'Open CypherVault', click:showVault},
+    {label:'Lock', click:lockVault},
+    {type:'separator'},
+    {label:'Quit', click:() => app.quit()}
+  ]));
+  let firstClose = true;
+  win.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    win.hide();
+    if (firstClose) {
+      firstClose = false;
+      tray.displayBalloon({title:'CypherVault is still running',
+        content:'Closing keeps your session active. Right-click the tray lock to lock or quit.'});
+    }
+  });
+}
 
 function createWindow(preload, options) {
   const window = new BrowserWindow({...options,autoHideMenuBar:true,
@@ -22,47 +68,68 @@ function createWindow(preload, options) {
 }
 
 function lock() {
-  generation++;
   popup?.close();
   if (win && !win.isDestroyed()) win.webContents.send('lock');
 }
 
 async function quickAccess() {
   if (busy || popup) return;
-  if (!client.session()) { win.show(); win.focus(); return; }
+  const signal = client.sessionSignal();
+  if (!signal) { showVault(); return; }
   if (win.isFocused()) return;
   busy = true;
-  const current = generation;
   try {
     const target = await native.capture();
+    if (signal.aborted) return;
     await native.verify();
-    if (generation !== current) return;
-    const profiles = await client.profiles();
-    if (generation !== current) return;
-    const picker = createWindow('picker.js',{width:420,height:480,alwaysOnTop:true,show:false});
+    if (signal.aborted) return;
+    const names = (await client.profiles()).map(record => record.profile);
+    if (signal.aborted) return;
+    const picker = createWindow('picker.js',{width:410,height:365,alwaysOnTop:true,show:false});
+    picker.setMenu(Menu.buildFromTemplate([
+      {label:'File', submenu:[{role:'close'}]},
+      {label:'Edit', submenu:[{role:'selectAll'}]},
+      {label:'View', submenu:[{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]},
+      {label:'Window', submenu:[{role:'minimize'},{role:'zoom'}]},
+      {label:'Help', submenu:[{label:'Press Esc to cancel', enabled:false}]}
+    ]));
+    picker.setAutoHideMenuBar(false);
+    picker.setMenuBarVisibility(true);
     popup = picker;
-    const timeout = setTimeout(()=>picker.close(),30000);
+    const close = () => picker.close();
+    const timeout = setTimeout(close,30000);
+    signal.addEventListener('abort', close, {once:true});
+    let selected = false;
     picker.once('closed',()=>{
       clearTimeout(timeout);
+      signal.removeEventListener('abort', close);
       ipcMain.removeHandler('pick');
       popup = null;
     });
     ipcMain.handle('pick',async (event,index)=>{
-      if (event.senderFrame !== picker.webContents.mainFrame || generation !== current) return;
-      if (index === undefined) return profiles.map(r=>r.profile);
-      if (!Number.isInteger(index) || !profiles[index]) return;
+      if (signal.aborted || selected || event.senderFrame !== picker.webContents.mainFrame) return;
+      if (index === undefined) return names;
+      if (!Number.isInteger(index) || !names[index]) return;
+      selected = true;
       busy = true;
       picker.close();
-      try { await native.insert(target,profiles[index].password); }
-      catch { dialog.showErrorBox('CypherVault','Insertion stopped. Check the original field and try again.'); }
-      finally { busy = false; }
+      try {
+        // Revalidate the session and look up the selected name, never a stale row number.
+        const records = await client.profiles();
+        if (signal.aborted) return;
+        const record = records.find(item => item.profile === names[index]);
+        if (!record) throw Error('Profile no longer available.');
+        await native.insert(target,record.password,signal);
+      } catch {
+        if (!signal.aborted) dialog.showErrorBox('CypherVault','Insertion stopped. Check the profile and original field.');
+      } finally { busy = false; }
     });
     await picker.loadFile('ui/picker.html');
     if (!testing && !picker.isDestroyed()) picker.show();
   } catch (e) {
     popup?.close();
     if (testing) throw e;
-    if (current === generation) dialog.showErrorBox('Quick Access',e.message);
+    if (!signal.aborted) dialog.showErrorBox('Quick Access',e.message);
   } finally { busy = false; }
 }
 
@@ -84,9 +151,9 @@ async function start() {
     dialog.showErrorBox('CypherVault','The local server stopped. Please reopen CypherVault.');
     app.quit();
   });
-  const {stop,...api} = client;
+  const {stop,sessionSignal,...api} = client;
   const methods = {...api,...passwords,shortcut:()=>shortcut,setShortcut};
-  win = createWindow('preload.js',{width:1100,height:820,minWidth:380,minHeight:500,show:!testing});
+  win = createWindow('preload.js',{width:840,height:660,minWidth:380,minHeight:500,show:!testing});
   ipcMain.handle('vault',async (event,name,...args)=>{
     if (event.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(methods,name))
       return {error:'Access denied.'};
@@ -94,12 +161,13 @@ async function start() {
     catch(e) { return {error:e.message}; }
   });
   if (!testing && process.platform === 'win32') {
+    setupTray();
     let key = 'Control+Shift+P';
     if (fs.existsSync(file('shortcut.txt'))) key = fs.readFileSync(file('shortcut.txt'),'utf8').trim();
     try { setShortcut(key); }
     catch { dialog.showErrorBox('Quick Access','Shortcut unavailable. Select another in Settings.'); }
   }
-  powerMonitor.on('lock-screen',()=>{if(client.session()) client.logout().catch(()=>{});});
+  powerMonitor.on('lock-screen',lockVault);
   win.once('closed',()=>app.quit());
   await win.loadFile('ui/index.html');
   if (testing) {
@@ -117,21 +185,25 @@ async function start() {
         if (await wc.executeJavaScript('!!document.querySelector("button")')) break;
         await new Promise(resolve=>setTimeout(resolve,50));
       }
-      assert.equal(await wc.executeJavaScript('document.querySelector("button").textContent'),record.profile);
+      assert.equal(await wc.executeJavaScript('document.querySelector("select").value'),record.profile);
       wc.executeJavaScript('document.querySelector("button").click()').catch(()=>{});
       for(let i=0; !inserted && i<50; i++) await new Promise(resolve=>setTimeout(resolve,50));
       assert.deepEqual(inserted,{target:'synthetic-target',password:record.password});
       console.log('Quick Access picker passed (simulated Windows operations)');
     });
     console.log('Renderer smoke test passed');
+    client.stop();
+    client = await connect(file('accounts.sqlite3'), null, lock, () => app.exit(1));
+    await require('./tests/quick-access')({client, native, quickAccess, picker:()=>popup});
     app.quit();
   }
 }
 
-app.on('will-quit',()=>{globalShortcut.unregisterAll();client?.stop();});
+app.on('before-quit',()=>{ quitting = true; });
+app.on('will-quit',()=>{tray?.destroy();globalShortcut.unregisterAll();client?.stop();});
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance',()=>win?.show());
+  app.on('second-instance',showVault);
   app.whenReady().then(start).catch(error=>{
     if (testing) console.error(error);
     else dialog.showErrorBox('CypherVault could not start',error.message);

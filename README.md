@@ -1,12 +1,14 @@
 # CypherVault
 
-Reconstruction from the original Electron/Flask project and the final feature evaluation in the Software Engineering Report, pages 15–16. The original upload is preserved at ed2be29. Unused pages and experiments in legacy/ are archival only. Do not run them as a server.
+CypherVault is a Windows desktop password manager built with Electron, Flask and SQLite. Generate a password, see how easy it might be to guess, and store it under a profile name. Quick Access lets you type a saved password into another app after Windows Hello verification.
 
-## Start on Windows
+[Watch the original CypherVault demo (MOV, 2:38, 15 MB)](demo/CypherVault.mov)
 
-The prepared workspace includes the dependencies. Double-click **Start CypherVault.cmd** or run `npm.cmd start` in this folder. Keep the app running for Quick Access. Closing the main window exits the app and local server.
+This rebuild follows the original video demo. It keeps the cyan interface, syllable count and profile picker. Passwords start hidden, and Windows Hello opens directly from the shortcut. The original prototype is preserved at `ed2be29`. Files in `legacy/` are archival only.
 
-For a fresh checkout, use Node.js 24 and Python 3.13 in PowerShell.
+## Run on Windows
+
+Use Node.js 24 and Python 3.13. From the repository directory in PowerShell, run
 
 ```powershell
 python -m venv .venv
@@ -15,15 +17,25 @@ npm.cmd ci
 npm.cmd start
 ```
 
-Create an account with a unique master passphrase. Losing it means losing access, even with a backup. The dashboard saves one credential per profile name. Use Profiles to reveal or delete entries.
+After setup, double-click **Start CypherVault.cmd** to launch again. On Windows, **X** hides the window in the system tray and keeps Quick Access running. Your vault stays signed in until you lock it, sign out, lock Windows or reach the 30-minute session limit. Click the cyan padlock to reopen. Right-click it for **Lock** or **Quit**. Quit stops the shortcut and local server. If you started with npm, keep that terminal open.
 
-The dashboard generates memorable passwords locally and fills the password field automatically. Choose a length of 4–64 characters and a strength level of 1–10. The generator uses syllables with digits from level 3, capitals from level 4 and symbols from level 5. The zxcvbn colour meter estimates offline guessing time at 10 billion guesses per second. It is an estimate, not a guarantee. The abandoned character-substitution feature is intentionally omitted.
+## Try the demo
+
+Use dummy credentials for your first walkthrough.
+
+1. **Register** with a username and a unique master passphrase. Keep it safe. A backup cannot recover a forgotten passphrase.
+2. In **Password Strength Checker**, enter a profile name such as `Fortnite` and a username. Type a sample password to see its score from 0 to 4 and estimated crack time.
+3. Choose 4–32 syllables and click **Generate Password**. The generator defaults to six syllables, uses mixed case and adds a digit and symbol. Click **Show** to inspect the result.
+4. Click **Store Account**. Each profile name holds one login. The app asks before replacing an existing one.
+5. Open **View Profiles** to reveal, hide or delete a password. **Home** returns to the checker.
+
+The colour and time estimate come from zxcvbn's offline model at 10 billion guesses per second. Treat the estimate as feedback, not a prediction.
 
 ## Quick Access
 
-On Windows 11 with Windows Hello configured, sign in, focus a trusted password field in another program and press **Control+Shift+P**. Stay in that field while verification starts. Complete Windows Hello and click a profile to insert its password. Escape cancels the picker, which expires after 30 seconds. Change the shortcut in Settings.
+On Windows 11, configure Windows Hello and keep CypherVault signed in. Focus a trusted password field in another app, press **Ctrl+Shift+P** and complete verification. The **Choose Profile** window only lists profiles from the current CypherVault login. Signing out, locking or changing accounts cancels the picker. Choose a profile from the dropdown and click **Type Password**. Press **Esc** to cancel. The picker closes after 30 seconds. Change the shortcut in **Settings**. When locked, the shortcut opens the login window. When signed in, use it from another app.
 
-The native helper uses Windows UserConsentVerifier and Unicode SendInput in place of the original WebAuthn and RobotJS dependencies. Verification failure blocks insertion. The helper compares foreground window, process and focused control. These checks cannot distinguish every browser field or verify a website. Test with dummy credentials first. Never invoke it in a chat or terminal. Some elevated apps and protected fields reject input. The picker test simulates native calls. Live verification and typing still need a Windows device test.
+The native helper uses Windows UserConsentVerifier and Unicode SendInput in place of the original WebAuthn and RobotJS dependencies. Verification failure blocks insertion. The helper compares foreground window, process and focused control. These checks cannot distinguish every browser field or verify a website. Test with dummy credentials first. Never invoke it in a chat or terminal. Some elevated apps and protected fields reject input. The picker test simulates native calls. The project owner manually verified Windows Hello and password insertion on Windows.
 
 ## Storage and recovery
 

@@ -27,3 +27,14 @@ test('remote vault requires an HTTPS origin',async()=>{
   for(const url of ['http://example.org','https://example.org/path','https://user@example.org'])
     await assert.rejects(connect(null,url),/HTTPS/);
 });
+
+test('syllable count produces whole syllables plus a digit and symbol', () => {
+  for (const syllables of [4, 6, 8, 32]) {
+    const password = generate({syllables});
+    assert.equal(password.length, syllables * 3 + 2);
+    assert.match(password, /^([bcdfghjklmnprstvwz][aeiou][bcdfghjklmnprstvwz])+[0-9][^a-z0-9]$/i);
+    assert.match(password, /[A-Z]/);
+  }
+  for (const syllables of [3, 33, 4.5, '6', null])
+    assert.throws(() => generate({syllables}));
+});

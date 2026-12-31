@@ -4,6 +4,7 @@ const path = require('node:path');
 
 async function connect(database, remote, onLock, onExit) {
   let base, child, cookie = '', username = null, expiration;
+  let sessionController;
   const headers = {'Content-Type':'application/json'};
   if (remote) {
     const url = new URL(remote);
@@ -29,6 +30,8 @@ async function connect(database, remote, onLock, onExit) {
     base = 'http://127.0.0.1:' + port;
   }
   function lock() {
+    sessionController?.abort();
+    sessionController = undefined;
     clearTimeout(expiration);
     cookie = '';
     username = null;
@@ -49,6 +52,9 @@ async function connect(database, remote, onLock, onExit) {
     if (route === 'login') {
       const value = response.headers.getSetCookie().find(v=>v.startsWith('cv_session='));
       if (!value) throw Error('Server did not create a session.');
+      clearTimeout(expiration);
+      sessionController?.abort();
+      sessionController = new AbortController();
       cookie = value.split(';')[0];
       username = body.username.trim();
       expiration = setTimeout(lock, 30*60*1000);
@@ -56,6 +62,7 @@ async function connect(database, remote, onLock, onExit) {
     return data;
   }
   return {
+    sessionSignal:()=>sessionController?.signal,
     session:()=>username,
     register:(username,password)=>request('register',{username,password}),
     login:(username,password)=>request('login',{username,password}),
@@ -64,7 +71,7 @@ async function connect(database, remote, onLock, onExit) {
     store:record=>request('profile/store',record),
     remove:profile=>request('profile/delete',{profile}),
     deleteAccount:async password=>{await request('account/delete',{password}); lock();},
-    stop:()=>{clearTimeout(expiration); child?.kill();}
+    stop:()=>{sessionController?.abort(); clearTimeout(expiration); child?.kill();}
   };
 }
 module.exports = {connect};

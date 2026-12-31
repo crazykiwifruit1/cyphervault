@@ -1,15 +1,22 @@
 const {ipcRenderer} = require('electron');
-window.addEventListener('DOMContentLoaded',async()=>{
+window.addEventListener('DOMContentLoaded', async () => {
+  window.onkeydown = event => { if (event.key === 'Escape') window.close(); };
   const names = await ipcRenderer.invoke('pick');
-  const list = document.querySelector('main');
-  if (!names.length) list.append('No saved profiles.');
-  names.forEach((name,index)=>{
-    const button = document.createElement('button');
-    button.textContent = name;
-    button.onclick = ()=>ipcRenderer.invoke('pick',index);
-    const row = document.createElement('p');
-    row.append(button);
-    list.append(row);
-  });
-  window.onkeydown = event=>{if(event.key==='Escape') window.close();};
+  const select = document.querySelector('select');
+  const hint = document.getElementById('hint');
+  if (!names?.length) {
+    select.disabled = true;
+    hint.textContent = 'No saved profiles.';
+    return;
+  }
+  for (const name of names) select.add(new Option(name, name));
+  const type = document.createElement('button');
+  type.textContent = 'Type Password';
+  type.onclick = () => {
+    type.disabled = true;
+    ipcRenderer.invoke('pick', select.selectedIndex);
+  };
+  select.after(type);
+  hint.textContent = 'Profiles loaded.';
+  select.focus();
 });
